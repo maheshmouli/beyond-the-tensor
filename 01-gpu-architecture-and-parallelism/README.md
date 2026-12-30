@@ -1,0 +1,169 @@
+# Week 01 — How does a GPU execute millions of threads with only thousands of CUDA cores?
+
+A CUDA thread is a logical execution instance, not a physical core. This installment explores the distinction using a simple vector addition experiment and an indexing experiment.
+
+## 1. CPU and GPU architecture
+
+CPUs generally emphasize low-latency execution and performance on varied workloads. GPUs dedicate a greater share of hardware resources to arithmetic and aim for aggregate throughput across many threads. Both can execute work in parallel; the difference is their architectural emphasis, not serial versus parallel exclusivity.
+
+![Conceptual CPU versus GPU architecture](diagrams/cpu_vs_gpu.png)
+
+Matrix multiplication illustrates why this matters for AI. Two 1024 × 1024 matrices produce 1,048,576 output elements and require about 2.15 billion FLOPs under the usual 2MNK convention. Each output element depends on a row of A and a column of B, but different output elements can be computed independently. Real GPU matrix multiplication exploits tiling and reuse; this week starts with a simpler operation.
+
+## 2. CUDA execution model
+
+| Term | Meaning |
+| --- | --- |
+| Kernel | Device function launched to execute across multiple CUDA threads. |
+| Thread | Logical instance of kernel execution, with its own indices and state. |
+| Block | Group of threads able to cooperate through shared memory and block synchronization. |
+| Grid | Collection of blocks in one kernel launch. |
+| Warp | Group of 32 threads from the same block, scheduled for SIMT execution. |
+| SM | Streaming Multiprocessor, a physical hardware unit containing execution resources and scheduling hardware. |
+
+![From CUDA kernel launch to SMs and warp schedulers](diagrams/cuda_execution_model.png)
+
+Blocks are assigned to SMs with available resources. An SM can support multiple resident blocks and warps, depending on architectural limits and kernel resource use. Warp schedulers select ready warps and issue instructions; as blocks finish, other blocks can become resident. No permanent one-to-one association exists between a logical CUDA thread and a CUDA core.
+
+The figures show conceptual relationships, not actual hardware specifications or a guaranteed block placement.
+
+## 3. Experiment A — vector addition
+
+Given two float32 vectors, compute C[i] = A[i] + B[i]. The CPU implementation uses one software thread (compiler vectorization is allowed). The CUDA implementation uses one logical GPU thread per output element:
+
+```cpp
+__global__ void vector_add(const float* a, const float* b,
+                           float* c, std::size_t n) {
+    const std::size_t i =
+        static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < n) c[i] = a[i] + b[i];
+}
+```
+
+For N = 1,048,576, a launch with 256 threads per block creates 4,096 blocks and 32,768 logical warps. The hardware can execute only a finite set of resident warps at a time. The boundary condition prevents out-of-range access when N is not divisible by the block size.
+
+## 4. Experiment B — thread indexing
+
+`thread_indexing.cu` logs each thread's block, local thread index, global thread index, warp index within its block, lane, and whether the thread corresponds to an input element. Records are collected in device memory and printed in index order on the host; the output order is **not** GPU scheduling order.
+
+Formulas for a 1-D launch:
+
+- blocks = ceil(N / threads_per_block)
+- launched threads = blocks × threads_per_block
+- global index = blockIdx.x × blockDim.x + threadIdx.x
+- warps per block = ceil(threads_per_block / 32)
+- warp within block = threadIdx.x / 32 (integer division)
+- lane = threadIdx.x % 32
+- threads outside data range = launched threads − N
+
+The default N=73, threads/block=40 intentionally exhibits both seven launched threads outside the data range and partially populated warps. Unused lanes are not extra threads. This experiment demonstrates the logical grouping; it does not observe physical warp-issue ordering or SM placement.
+
+## 5. How to execute locally
+
+### Prerequisites
+
+- CUDA-capable NVIDIA GPU and working driver.
+- Installed CUDA Toolkit (`nvcc`).
+- C++17 host compiler supported by the installed toolkit.
+- GNU Make for the convenient build commands (or use the direct commands below).
+- Python 3 for optional merging of benchmark CSVs; Matplotlib only if regenerating diagrams.
+
+From the repository root:
+
+```bash
+cd 01-gpu-architecture-and-parallelism
+nvidia-smi
+nvcc --version
+g++ --version
+make cpu
+make gpu
+```
+
+If necessary, select the GPU's architecture explicitly (the example below targets compute capability 8.0, such as an A100; replace it with the correct value for your GPU):
+
+```bash
+make clean
+make gpu CUDA_ARCH=sm_80
+make cpu
+```
+
+Without Make (Linux/WSL):
+
+```bash
+mkdir -p build
+g++ -O3 -std=c++17 src/cpu_vector_add.cpp -o build/cpu_vector_add
+nvcc -O3 -std=c++17 src/gpu_vector_add.cu -o build/gpu_vector_add
+nvcc -O3 -std=c++17 src/thread_indexing.cu -o build/thread_indexing
+```
+
+For native Windows, use a Visual Studio Developer Command Prompt with the Toolkit on PATH, `mkdir build`, and compile the CPU example with `cl /O2 /std:c++17 /EHsc src\cpu_vector_add.cpp /Fe:build\cpu_vector_add.exe`; compile both CUDA files using `nvcc -O3 -std=c++17` and `-o build\<program>.exe`. Adapt the commands below to Windows paths. CUDA GPU execution requires a supported NVIDIA device; installing the Toolkit alone does not provide one.
+
+### Run the benchmarks
+
+```bash
+./build/cpu_vector_add > results/cpu_local.csv
+./build/gpu_vector_add > results/gpu_local.csv 2> results/gpu_environment.txt
+./build/thread_indexing > results/thread_indexing_local.csv
+python3 scripts/compare.py results/cpu_local.csv results/gpu_local.csv > results/comparison_local.md
+```
+
+For the default indexing run, compare the device output against the analytical CSV:
+
+```bash
+diff -u <(tr -d '\r' < results/thread_indexing_expected.csv) results/thread_indexing_local.csv
+```
+
+Save your local CPU, compiler and GPU environment alongside the results (for example, `lscpu`, `g++ --version`, `nvcc --version`, and `nvidia-smi`).
+
+Both benchmarks default to sizes 1,024; 16,384; 65,536; 1,048,576; and 16,777,216, with three warm-ups and 21 measured trials per size. The GPU benchmark defaults to 256 threads/block.
+
+To run a smaller or non-divisible workload:
+
+```bash
+./build/cpu_vector_add 1000 21
+./build/gpu_vector_add 256 1000 21
+./build/thread_indexing 73 40
+```
+
+To explore launch configurations on the same workload:
+
+```bash
+for t in 64 128 256 512 1024; do
+  ./build/gpu_vector_add "$t" 1048576 21 > "results/block_${t}.csv"
+done
+```
+
+Use only block sizes supported by your device and kernel. Each CSV has its own header; do not concatenate headers into a data file.
+
+For a correctness/memory check with the CUDA Toolkit's Compute Sanitizer (if installed):
+
+```bash
+compute-sanitizer --tool memcheck ./build/gpu_vector_add 256 1000 3
+compute-sanitizer --tool memcheck ./build/thread_indexing 73 40
+```
+
+## 6. Results and interpretation
+
+See [benchmark results](results/benchmark_results.md), including actual CPU-only smoke timings and the analytical launch calculations. GPU timings remain unmeasured until you run them on a CUDA GPU.
+
+| Metric | Timing boundary |
+| --- | --- |
+| CPU | Optimized vector-add loop, host steady clock. |
+| GPU kernel | Device-side CUDA events, input buffers already resident; includes elapsed device timeline between the events. |
+| GPU transfer-inclusive | CPU wall clock for two host-to-device copies, kernel launch, one device-to-host copy, and completion synchronization. |
+
+All modes exclude allocation, initialization, warm-up and correctness checks. The transfer-inclusive measure uses preallocated pageable host vectors and synchronous copies in the default stream; it is not complete application startup latency. Kernel event overhead/resolution and possible submission gaps matter for tiny kernels. Compare median timings from the **same machine**, and report both kernel-only and transfer-inclusive speedup. The largest default input requires approximately 192 MiB each of CPU-side and device-side vector storage for the GPU experiment, plus runtime overhead.
+
+Vector addition is a small, bandwidth-sensitive workload; it is not a proxy for all AI workloads, nor does this experiment establish how many warps are resident or how the hardware schedules them. We will study those topics in later installments.
+
+## 7. Repository files
+
+- `src/` — CPU baseline, CUDA vector addition, thread indexing and shared utilities.
+- `diagrams/` — PNGs for LinkedIn, editable SVGs, and a Matplotlib regeneration script.
+- `results/` — actual CPU example, environment, and results report.
+- `scripts/compare.py` — combines measured CSVs into a Markdown comparison.
+- [references.md](references.md) — source documentation and further reading.
+
+## Next week
+
+Understanding the GPU execution hierarchy: kernels, grids, blocks, warps and threads.
