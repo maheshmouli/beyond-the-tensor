@@ -1,0 +1,2 @@
+elements,trials,threads_per_block,blocks,launched_threads,wraps_per_block,total_wraps,extra_threads,gpu_kernel_ms,gpu_e2e_ms,verified
+1048576,21,128,8192,1048576,4,32768,0,0.052223999,4.129300000,true

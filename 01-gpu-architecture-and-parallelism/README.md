@@ -143,18 +143,92 @@ compute-sanitizer --tool memcheck ./build/thread_indexing 73 40
 ```
 
 ## 6. Results and interpretation
+### 6.1 Hardware Configuration
 
-See [benchmark results](results/benchmark_results.md), including actual CPU-only smoke timings and the analytical launch calculations. GPU timings remain unmeasured until you run them on a CUDA GPU.
+| Component | Specification |
+|---|---|
+| CPU | AMD Ryzen 9 5900HX |
+| GPU | NVIDIA GeForce RTX 3070 Laptop GPU |
+| Streaming Multiprocessors | 40 |
+| GPU Memory | 8 GB |
+| Compute Capability | 8.6 |
+| CUDA Toolkit | 12.4 |
+| Timed Iterations | 21 |
 
-| Metric | Timing boundary |
-| --- | --- |
-| CPU | Optimized vector-add loop, host steady clock. |
-| GPU kernel | Device-side CUDA events, input buffers already resident; includes elapsed device timeline between the events. |
-| GPU transfer-inclusive | CPU wall clock for two host-to-device copies, kernel launch, one device-to-host copy, and completion synchronization. |
+### 6.2 CPU vs. GPU Benchmark
 
-All modes exclude allocation, initialization, warm-up and correctness checks. The transfer-inclusive measure uses preallocated pageable host vectors and synchronous copies in the default stream; it is not complete application startup latency. Kernel event overhead/resolution and possible submission gaps matter for tiny kernels. Compare median timings from the **same machine**, and report both kernel-only and transfer-inclusive speedup. The largest default input requires approximately 192 MiB each of CPU-side and device-side vector storage for the GPU experiment, plus runtime overhead.
+| Vector Size | CPU (ms) | GPU Kernel (ms) | GPU Including Transfers (ms) | Kernel Speedup |
+|---:|---:|---:|---:|---:|
+| 1,024 | 0.000200 | 0.022528 | 0.058400 | 0.009x |
+| 16,384 | 0.004900 | 0.030720 | 0.127000 | 0.16x |
+| 65,536 | 0.026700 | 0.034816 | 0.419000 | 0.77x |
+| 1,048,576 | 0.505300 | 0.052224 | 3.005400 | 9.68x |
+| 16,777,216 | 12.658200 | 0.577536 | 33.561500 | 21.92x |
 
-Vector addition is a small, bandwidth-sensitive workload; it is not a proxy for all AI workloads, nor does this experiment establish how many warps are resident or how the hardware schedules them. We will study those topics in later installments.
+![CPU vs GPU Execution Time](results/cpu_gpu_latency.png)
+
+![GPU Speedup](results/cpu_gpu_speedup.png)
+
+### 6.3 Impact of Thread Block Size
+
+Fixed workload: 1,048,576 elements.
+
+| Threads per Block | Blocks | Total Warps | Kernel Time (µs) | Transfer-Inclusive Time (ms) |
+|---:|---:|---:|---:|---:|
+| 64 | 16,384 | 32,768 | 49.152 | 2.9891 |
+| 128 | 8,192 | 32,768 | 52.224 | 4.1293 |
+| 256 | 4,096 | 32,768 | 51.200 | 2.4657 |
+| 512 | 2,048 | 32,768 | 51.200 | 2.5090 |
+| 1024 | 1,024 | 32,768 | 60.416 | 2.7132 |
+
+![Thread Block Size Comparison](results/block_size_sweep.png)
+
+### 6.4 Key Findings
+
+- The GPU achieved a 21.92x kernel-only speedup over
+  the single-threaded CPU baseline at the largest
+  tested workload.
+
+- The GPU kernel first outperformed the CPU at
+  1,048,576 elements among the tested input sizes.
+
+- Host-device data transfers outweighed the GPU
+  computational advantage across all tested workloads.
+
+- Different block configurations produced different
+  execution times despite launching the same total
+  number of logical threads and warps.
+
+- 64 threads per block produced the lowest observed
+  kernel execution time, while 256 threads per block
+  produced the lowest transfer-inclusive execution time.
+
+- Increasing the number of threads per block does
+  not necessarily improve GPU performance.
+
+### 6.5 Benchmark Limitations
+
+- The CPU baseline uses one software thread, rather
+  than all eight physical CPU cores.
+- GPU kernel timing excludes host-device transfers.
+- Transfer-inclusive timing excludes allocations
+  and initialization.
+- Results are hardware- and workload-dependent.
+- Additional profiling and repeated experiments
+  are required to establish optimal block sizes
+  and explain occupancy-related performance differences.
+
+### 6.6 Detailed Results
+
+The complete benchmark methodology, analysis,
+raw measurements and hardware specifications
+are available below.
+
+- [Detailed Benchmark Analysis](results/benchmark_results.md)
+- [CPU Measurements](results/cpu_local.csv)
+- [GPU Measurements](results/gpu_local.csv)
+- [Hardware Information](results/hardware_info.txt)
+- [CPU vs GPU Comparison](results/comparison_local.md)
 
 ## 7. Repository files
 

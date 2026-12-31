@@ -1,0 +1,5 @@
+GPU: NVIDIA GeForce RTX 3070 Laptop GPU
+SMs: 40
+Warp size: 32
+ Compute capability: 8.6
+CUDA driver/runtime: 12070/12040
