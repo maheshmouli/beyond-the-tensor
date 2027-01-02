@@ -4,7 +4,7 @@
 
 Most machine learning frameworks abstract away the hardware and systems that execute our models. This repository is my attempt to understand what happens beneath those abstractions — how GPUs execute instructions, how data moves through memory, how kernels are optimized, and how modern inference engines serve large language models efficiently.
 
-Beyond the Tensor is an ongoing weekly learning series where I explore these concepts through technical explanations, hands-on implementations, experiments, benchmarks, and visualizations. I share the learnings on LinkedIn, with this repository serving as the technical companion to the series.
+Beyond the Tensor is an ongoing weekly learning series where I explore these concepts through technical explanations, hands-on implementations, experiments, benchmarks, and visualizations.
 
 ## Getting started
 
@@ -53,7 +53,7 @@ Topics include warp scheduling, memory coalescing, occupancy, tiling, parallel r
 
 ## Hands-on projects
 
-Will updating soon
+Will be updating soon
 
 ## Repository structure
 
